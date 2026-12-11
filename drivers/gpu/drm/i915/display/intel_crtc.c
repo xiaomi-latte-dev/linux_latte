@@ -156,7 +156,7 @@ void intel_crtc_vblank_off(const struct intel_crtc_state *crtc_state)
 	 * requires vblank support on some platforms/outputs.
 	 */
 	trace_intel_pipe_disable(crtc);
-
+	drm_vblank_work_flush_all(&crtc->base);
 	drm_crtc_vblank_off(&crtc->base);
 	assert_vblank_disabled(&crtc->base);
 
