@@ -11,6 +11,7 @@
 #include <drm/intel/step.h>
 
 #include "intel_backlight_regs.h"
+#include "intel_bios.h"
 #include "intel_cdclk.h"
 #include "intel_clock_gating.h"
 #include "intel_combo_phy.h"
@@ -30,7 +31,6 @@
 #include "intel_pch_refclk.h"
 #include "intel_pmdemand.h"
 #include "intel_pps_regs.h"
-#include "intel_quirks.h"
 #include "intel_snps_phy.h"
 #include "skl_watermark.h"
 #include "skl_watermark_regs.h"
@@ -1028,7 +1028,6 @@ static u32 get_allowed_dc_mask(struct intel_display *display, int enable_dc)
 int intel_display_power_init(struct intel_display *display)
 {
 	struct i915_power_domains *power_domains = &display->power.domains;
-	int ret;
 
 	display->params.disable_power_well =
 		sanitize_disable_power_well_option(display->params.disable_power_well);
@@ -1043,28 +1042,7 @@ int intel_display_power_init(struct intel_display *display)
 	INIT_DELAYED_WORK(&power_domains->async_put_work,
 			  intel_display_power_put_async_work);
 
-	ret = intel_display_power_map_init(power_domains);
-	if (ret)
-		return ret;
-
-	/*
-	 * Xiaomi Mi Pad 2 (CHV) 的 VBT 只声明内部 MIPI 面板、没有任何 DP/HDMI 输出，
-	 * 但初始化时 force-enable dpio-common-bc power well 会让 P-Unit 挂死
-	 * (drm/i915 issue #4385)。把 POWER_DOMAIN_INIT 从该 well 的掩码里去掉后，
-	 * 通用 power well 代码便不会在初始化阶段强制打开它，而该 well 对它实际服务的
-	 * DDI/AUX domain 仍然可用。
-	 *
-	 * 该做法与上游针对 CHV P-Unit 挂死问题（drm/i915 issue #4385）的讨论一致。
-	 */
-	if (intel_has_quirk(display, QUIRK_NO_VLV_DISP_PW_DPIO_CMN_BC_INIT)) {
-		struct i915_power_well *power_well;
-
-		power_well = lookup_power_well(display, VLV_DISP_PW_DPIO_CMN_BC);
-		if (power_well)
-			clear_bit(POWER_DOMAIN_INIT, power_well->domains.bits);
-	}
-
-	return 0;
+	return intel_display_power_map_init(power_domains);
 }
 
 /**
@@ -1879,6 +1857,48 @@ static void chv_phy_control_init(struct intel_display *display)
 	/* Defer application of initial phy_control to enabling the powerwell */
 }
 
+static bool chv_phy_has_port(struct intel_display *display, enum dpio_phy phy)
+{
+	if (phy == DPIO_PHY0)
+		return intel_bios_is_port_present(display, PORT_B) ||
+		       intel_bios_is_port_present(display, PORT_C);
+
+	return intel_bios_is_port_present(display, PORT_D);
+}
+
+/*
+ * The INIT domain holds every power well so that whatever the firmware left on
+ * stays on until its state is read out. A PHY common lane that the firmware
+ * left off and that no port of the VBT uses has nothing to read out: it gets
+ * powered when a port asks for it, as at any other time. Powering it at init
+ * hangs the P-Unit on boards without a supply for that PHY (drm/i915 #4385).
+ */
+static void chv_drop_unused_phy_init_domains(struct intel_display *display)
+{
+	static const struct {
+		enum i915_power_well_id id;
+		enum dpio_phy phy;
+	} phys[] = {
+		{ VLV_DISP_PW_DPIO_CMN_BC, DPIO_PHY0 },
+		{ CHV_DISP_PW_DPIO_CMN_D, DPIO_PHY1 },
+	};
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(phys); i++) {
+		struct i915_power_well *power_well =
+			lookup_power_well(display, phys[i].id);
+
+		if (chv_phy_has_port(display, phys[i].phy) ||
+		    intel_power_well_is_enabled(display, power_well))
+			continue;
+
+		clear_bit(POWER_DOMAIN_INIT, power_well->domains.bits);
+		drm_info(display->drm,
+			 "%s: no port uses PHY%d, not powered for init\n",
+			 intel_power_well_name(power_well), phys[i].phy);
+	}
+}
+
 static void vlv_cmnlane_wa(struct intel_display *display)
 {
 	struct i915_power_well *cmn =
@@ -1955,6 +1975,9 @@ static void __intel_display_power_init_hw(struct intel_display *display, bool re
 	} else if (display->platform.cherryview) {
 		mutex_lock(&power_domains->lock);
 		chv_phy_control_init(display);
+		/* 只在首次初始化评估一次 */
+		if (!resume)
+			chv_drop_unused_phy_init_domains(display);
 		mutex_unlock(&power_domains->lock);
 		assert_isp_power_gated(display);
 	} else if (display->platform.valleyview) {
