@@ -893,8 +893,10 @@ static int hdmi_get_modes(struct drm_connector *connector)
 	drm_edid = drm_edid_read_ddc(connector, hdata->ddc_adpt);
 
 	ret = drm_edid_connector_update(connector, drm_edid);
-	if (ret)
+	if (ret) {
+		drm_edid_free(drm_edid);
 		return 0;
+	}
 
 	cec_notifier_set_phys_addr(hdata->notifier, info->source_physical_address);
 
@@ -1738,7 +1740,7 @@ static int hdmi_clk_init(struct hdmi_context *hdata)
 	if (!count)
 		return 0;
 
-	clks = devm_kcalloc(dev, count, sizeof(*clks), GFP_KERNEL);
+	clks = devm_kzalloc_objs(dev, *clks, count);
 	if (!clks)
 		return -ENOMEM;
 
@@ -1869,8 +1871,7 @@ static int hdmi_bind(struct device *dev, struct device *master, void *data)
 	ret = drm_encoder_init(drm_dev, encoder, &exynos_hdmi_encoder_funcs,
 			       DRM_MODE_ENCODER_TMDS, NULL);
 	if (ret) {
-		DRM_DEV_ERROR(dev, "failed to initialize encoder ret = %d\n",
-			      ret);
+		drm_err(drm_dev, "failed to initialize encoder ret = %d\n", ret);
 		return ret;
 	}
 
@@ -1976,7 +1977,7 @@ static int hdmi_probe(struct platform_device *pdev)
 	struct hdmi_context *hdata;
 	int ret;
 
-	hdata = devm_kzalloc(dev, sizeof(struct hdmi_context), GFP_KERNEL);
+	hdata = devm_kzalloc_obj(dev, struct hdmi_context);
 	if (!hdata)
 		return -ENOMEM;
 
@@ -1998,12 +1999,12 @@ static int hdmi_probe(struct platform_device *pdev)
 	hdata->regs = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(hdata->regs)) {
 		ret = PTR_ERR(hdata->regs);
-		return ret;
+		goto err_bridge;
 	}
 
 	ret = hdmi_get_ddc_adapter(hdata);
 	if (ret)
-		return ret;
+		goto err_bridge;
 
 	ret = hdmi_get_phy_io(hdata);
 	if (ret)
@@ -2080,6 +2081,8 @@ err_hdmiphy:
 		iounmap(hdata->regs_hdmiphy);
 err_ddc:
 	i2c_put_adapter(hdata->ddc_adpt);
+err_bridge:
+	drm_bridge_put(hdata->bridge);
 
 	return ret;
 }

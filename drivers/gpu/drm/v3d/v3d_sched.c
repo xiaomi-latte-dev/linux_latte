@@ -96,33 +96,41 @@ v3d_sched_job_free(struct drm_sched_job *sched_job)
 }
 
 void
-v3d_timestamp_query_info_free(struct v3d_timestamp_query_info *query_info,
-			      unsigned int count)
+v3d_timestamp_query_info_free(struct v3d_timestamp_query_info *query_info)
 {
-	if (query_info->queries) {
-		unsigned int i;
+	unsigned int i;
 
-		for (i = 0; i < count; i++)
-			drm_syncobj_put(query_info->queries[i].syncobj);
+	if (!query_info->queries)
+		return;
 
-		kvfree(query_info->queries);
+	for (i = 0; i < query_info->count; i++) {
+		if (!query_info->queries[i].syncobj)
+			break;
+
+		drm_syncobj_put(query_info->queries[i].syncobj);
 	}
+
+	kvfree(query_info->queries);
 }
 
 void
-v3d_performance_query_info_free(struct v3d_performance_query_info *query_info,
-				unsigned int count)
+v3d_performance_query_info_free(struct v3d_performance_query_info *query_info)
 {
-	if (query_info->queries) {
-		unsigned int i;
+	unsigned int i;
 
-		for (i = 0; i < count; i++) {
-			drm_syncobj_put(query_info->queries[i].syncobj);
-			kvfree(query_info->queries[i].kperfmon_ids);
-		}
+	if (!query_info->queries)
+		return;
 
-		kvfree(query_info->queries);
+	for (i = 0; i < query_info->count; i++) {
+		kvfree(query_info->queries[i].kperfmon_ids);
+
+		if (!query_info->queries[i].syncobj)
+			break;
+
+		drm_syncobj_put(query_info->queries[i].syncobj);
 	}
+
+	kvfree(query_info->queries);
 }
 
 static void
@@ -359,6 +367,8 @@ v3d_csd_job_run(struct drm_sched_job *sched_job)
 	if (job->base.irq_fence)
 		dma_fence_put(job->base.irq_fence);
 	job->base.irq_fence = dma_fence_get(fence);
+
+	job->timedout_batches = job->args.cfg[4];
 
 	trace_v3d_submit_csd(dev, to_v3d_fence(fence)->seqno);
 
@@ -689,8 +699,6 @@ v3d_gpu_reset_for_timeout(struct v3d_dev *v3d, struct drm_sched_job *sched_job,
 	struct v3d_job *job = to_v3d_job(sched_job);
 	enum v3d_queue i;
 
-	mutex_lock(&v3d->reset_lock);
-
 	/* block scheduler */
 	for (i = 0; i < V3D_MAX_QUEUES; i++)
 		drm_sched_stop(&v3d->queue[i].sched, sched_job);
@@ -712,8 +720,6 @@ v3d_gpu_reset_for_timeout(struct v3d_dev *v3d, struct drm_sched_job *sched_job,
 	/* Unblock schedulers and restart their jobs. */
 	for (i = 0; i < V3D_MAX_QUEUES; i++)
 		drm_sched_start(&v3d->queue[i].sched, 0);
-
-	mutex_unlock(&v3d->reset_lock);
 
 	return DRM_GPU_SCHED_STAT_RESET;
 }

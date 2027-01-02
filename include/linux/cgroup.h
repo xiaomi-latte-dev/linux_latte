@@ -154,6 +154,9 @@ struct cgroup *cgroup_get_from_path(const char *path);
 struct cgroup *cgroup_get_from_fd(int fd);
 struct cgroup *cgroup_v1v2_get_from_fd(int fd);
 
+/* Was this controller blocked from v1 hierarchies by cgroup_no_v1= ? */
+bool cgroup1_ssid_disabled(int ssid);
+
 int cgroup_attach_task_all(struct task_struct *from, struct task_struct *);
 int cgroup_transfer_tasks(struct cgroup *to, struct cgroup *from);
 
@@ -444,6 +447,11 @@ static inline bool css_is_dying(struct cgroup_subsys_state *css)
 static inline bool css_is_online(struct cgroup_subsys_state *css)
 {
 	return css->flags & CSS_ONLINE;
+}
+
+static inline bool css_is_released(struct cgroup_subsys_state *css)
+{
+	return css->flags & CSS_RELEASED;
 }
 
 static inline bool css_is_self(struct cgroup_subsys_state *css)

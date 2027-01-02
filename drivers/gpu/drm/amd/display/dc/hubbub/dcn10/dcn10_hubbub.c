@@ -760,6 +760,7 @@ static bool hubbub1_dcc_support_pixel_format(
 		return true;
 	case SURFACE_PIXEL_FORMAT_GRPH_ARGB8888:
 	case SURFACE_PIXEL_FORMAT_GRPH_ABGR8888:
+	case SURFACE_PIXEL_FORMAT_GRPH_RGBA8888:
 	case SURFACE_PIXEL_FORMAT_GRPH_ARGB2101010:
 	case SURFACE_PIXEL_FORMAT_GRPH_ABGR2101010:
 		*bytes_per_element = 4;
@@ -932,6 +933,8 @@ void hubbub1_construct(struct hubbub *hubbub,
 	struct dcn10_hubbub *hubbub1 = TO_DCN10_HUBBUB(hubbub);
 
 	hubbub1->base.ctx = ctx;
+
+	hubbub1->base.inst = 0;
 
 	hubbub1->base.funcs = &hubbub1_funcs;
 
